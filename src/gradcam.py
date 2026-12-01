@@ -344,6 +344,18 @@ def main():
             f"Image not found: {image_path}"
         )
 
+    # Validate that the image contains a valid plant leaf
+    try:
+        from src.leaf_validator import validate_leaf_image
+    except ImportError:
+        import sys
+        sys.path.insert(0, str(ROOT))
+        from src.leaf_validator import validate_leaf_image
+
+    is_leaf_valid, validation_msg, _, _ = validate_leaf_image(image_path)
+    if not is_leaf_valid:
+        raise ValueError(f"Grad-CAM generation halted: {validation_msg}")
+
     print("Input image:", image_path)
 
     original_image, input_tensor = prepare_image(

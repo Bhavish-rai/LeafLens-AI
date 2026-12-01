@@ -19,6 +19,12 @@ import streamlit as st
 import tensorflow as tf
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from src.leaf_validator import (
+    validate_leaf_image,
+    get_validator_model,
+    USER_WARNING_MESSAGE,
+)
+
 
 # =========================================================
 # CONFIGURATION
@@ -340,6 +346,12 @@ def load_model(model_path):
         raise FileNotFoundError(f"Model file not found: {path}")
 
     return tf.keras.models.load_model(path, compile=False)
+
+
+@st.cache_resource(show_spinner=False)
+def load_validator():
+    """Load and cache the dedicated leaf validation model."""
+    return get_validator_model()
 
 
 @st.cache_data(show_spinner=False)
@@ -708,13 +720,52 @@ if uploaded is not None:
         st.error(f"Please upload an image smaller than {MAX_UPLOAD_MB} MB.")
         st.stop()
 
+    # ---------------------------------------------------------
+    # Leaf Image Validation
+    # ---------------------------------------------------------
     try:
-        uploaded_image = Image.open(io.BytesIO(image_bytes))
-        uploaded_image = ImageOps.exif_transpose(uploaded_image).convert("RGB")
-        uploaded_image.load()
-    except (UnidentifiedImageError, OSError, ValueError):
-        st.error("This image could not be opened. Please try another JPG or PNG.")
+        validator_model = load_validator()
+        is_leaf_valid, validation_msg, validated_image, val_details = validate_leaf_image(
+            image_bytes,
+            model=validator_model,
+        )
+    except Exception as val_error:
+        st.error(f"Validation service error: {val_error}")
         st.stop()
+
+    if not is_leaf_valid:
+        # Immediately clear any previous analysis and assistant states
+        st.session_state.pop("leaflens_analysis", None)
+        st.session_state.pop("leaflens_ai_guide", None)
+        st.session_state.pop("leaflens_ai_history", None)
+
+        if validated_image is not None:
+            preview_col, details_col = st.columns([1.05, 0.95], gap="large")
+            with preview_col:
+                st.markdown("#### Image preview")
+                show_image(validated_image, uploaded.name, height=330)
+
+            with details_col:
+                st.markdown("#### Validation status")
+                st.warning(f"⚠️ **{validation_msg}**")
+                st.markdown(
+                    """
+                    <div style="background:#FFF3CD;border:1px solid #FFEEBA;border-radius:12px;padding:16px;color:#856404;font-size:13px;line-height:1.7;margin-top:10px;">
+                        <b>Image Rejected:</b> The uploaded image does not appear to contain a recognizable plant leaf.
+                        <br><br>
+                        LeafLens AI specializes exclusively in plant foliage health and disease classification.
+                        Please upload a clear photograph of a plant leaf (either healthy or diseased).
+                        Images of people, faces, animals, vehicles, buildings, everyday objects, and landscapes are not supported.
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+        else:
+            st.warning(f"⚠️ **{validation_msg}**")
+
+        st.stop()
+
+    uploaded_image = validated_image
 
     preview_col, details_col = st.columns([1.05, 0.95], gap="large")
 
@@ -727,6 +778,9 @@ if uploaded is not None:
         st.markdown(
             f"""
             <div class="panel">
+                <div style="display:inline-block;background:#E8F2E5;color:#204B32;font-size:11px;font-weight:700;padding:4px 10px;border-radius:20px;margin-bottom:12px;">
+                    ✓ VALID PLANT LEAF DETECTED
+                </div>
                 <div style="color:#738176;font-size:11px;font-weight:700;">
                     SELECTED MODEL
                 </div>
@@ -766,6 +820,15 @@ if uploaded is not None:
 
         if not CLASS_FILE.is_file():
             st.error(f"Class names file not found: {CLASS_FILE}")
+            st.stop()
+
+        # Enforce leaf validation directly before prediction for both model paths
+        is_leaf_valid, validation_msg, _, _ = validate_leaf_image(
+            uploaded_image,
+            model=validator_model,
+        )
+        if not is_leaf_valid:
+            st.warning(f"⚠️ **{validation_msg}**")
             st.stop()
 
         try:

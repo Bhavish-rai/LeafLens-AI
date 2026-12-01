@@ -50,6 +50,8 @@ data/plantvillage/
 datasets/
 dataset/
 
+.keras/
+
 # ==========================================
 # Trained models and model checkpoints
 # ==========================================
